@@ -1,0 +1,16 @@
+ID - PK
+NOME - VARCHAR
+ENDEREÇO - VARCHAR
+BAIRRO - VARCHAR
+PRICE_LEVEL - INT
+PRECO_MINIMO - NUMERIC
+PRECO_MAXIMO - NUMERIC
+RATING - DOUBLE
+Tem site - BOOL
+Entrega - BOOL
+Viagem - BOOL
+Dias que abre - VARCHAR
+Horarios de Pico por dia - ?
+Cardapio - VARCHAR
+Acessibilidade - BOOL
+Abertura e fechamento - VARCHAR

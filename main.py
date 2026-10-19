@@ -1,38 +1,234 @@
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
+import requests
+import json
+import os
+import time
+import psycopg2
+from dotenv import load_dotenv
+from conexao import conectar_banco, obter_ids_existentes, inserir_no_banco
 
-# Abre o navegador
-driver = webdriver.Chrome()
+load_dotenv()
 
-try:
-    driver.get("https://www.google.com/maps/search/todas+cafeterias+de+SP/@-23.5899776,-46.671897,13z/")
 
-    # Define uma espera de até 15 segundos
-    wait = WebDriverWait(driver, 15)
+def extrair_dados_local(local):
+    """
+    Extrai e formata os dados de um local retornado pela API do Google Places
+    para o formato esperado pela Procedure inserir_local do PostgreSQL.
+    """
+    p_place_id = local.get('id')
+    p_nome = local.get('displayName', {}).get('text')
+    p_endereco = local.get('formattedAddress')
 
-    # Aguarda até que os resultados das cafeterias apareçam na tela.
-    titulos_cafeterias = wait.until(
-        EC.presence_of_all_elements_located((By.XPATH, '//div[contains(@class, "qBF1Pd")]'))
+    p_bairro = None
+    for componente in local.get('addressComponents', []):
+        if 'sublocality' in componente.get('types', []) or 'sublocality_level_1' in componente.get('types', []):
+            p_bairro = componente.get('longText')
+            break
+
+    p_latitude = local.get('location', {}).get('latitude')
+    p_longitude = local.get('location', {}).get('longitude')
+
+    # Métricas e Características
+    p_rating = local.get('rating')
+    p_total_avaliacoes = local.get('userRatingCount')
+    p_tem_site = bool(local.get('websiteUri'))
+    p_price_level_raw = local.get('priceLevel')
+    mapa_precos = {
+        "PRICE_LEVEL_FREE": 0,
+        "PRICE_LEVEL_INEXPENSIVE": 1,
+        "PRICE_LEVEL_MODERATE": 2,
+        "PRICE_LEVEL_EXPENSIVE": 3,
+        "PRICE_LEVEL_VERY_EXPENSIVE": 4
+    }
+    p_price_level = mapa_precos.get(p_price_level_raw)
+
+    # Faixa de Preço (priceRange) estimada em Reais (R$)
+    price_range = local.get('priceRange', {})
+    start_price = price_range.get('startPrice', {})
+    end_price = price_range.get('endPrice', {})
+
+    p_preco_minimo = None
+    p_preco_maximo = None
+
+    if 'units' in start_price:
+        p_preco_minimo = float(start_price['units']) + float(start_price.get('nanos', 0)) / 1e9
+
+    if 'units' in end_price:
+        p_preco_maximo = float(end_price['units']) + float(end_price.get('nanos', 0)) / 1e9
+
+    p_faz_entrega = local.get('delivery', False)
+    p_para_viagem = local.get('takeout', False)
+    p_mesas_externas = local.get('outdoorSeating', False)
+    p_menu_infantil = local.get('menuForChildren', False)
+    p_permite_cachorros = local.get('allowsDogs', False)
+
+    # Variáveis que não vieram da API do Google, mas a procedure pede:
+    p_url_cardapio = None 
+    p_horarios_pico = None  # pode ser preenchido com a biblioteca populartimes futuramente
+    
+    # Convertendo a lista de horários para String JSON
+    horarios_brutos = local.get('currentOpeningHours', {}).get('weekdayDescriptions', [])
+    p_horarios_funcionamento = json.dumps(horarios_brutos) if horarios_brutos else None
+
+    # Agrupando as opções de pagamento em um JSON
+    pagamento = local.get('paymentOptions', {})
+    p_opcoes_pagamento = json.dumps({
+        "credito": pagamento.get('acceptsCreditCards', False),
+        "debito": pagamento.get('acceptsDebitCards', False),
+        "nfc": pagamento.get('acceptsNfc', False),
+        "dinheiro_apenas": pagamento.get('acceptsCashOnly', False)
+    })
+
+    # Agrupando as opções de acessibilidade em um JSON
+    acessibilidade = local.get('accessibilityOptions', {})
+    p_opcoes_acessibilidade = json.dumps({
+        "entrada": acessibilidade.get('wheelchairAccessibleEntrance', False),
+        "banheiro": acessibilidade.get('wheelchairAccessibleRestroom', False),
+        "assentos": acessibilidade.get('wheelchairAccessibleSeating', False),
+        "estacionamento": acessibilidade.get('wheelchairAccessibleParking', False)
+    })
+
+    # Organizando a tupla na ordem EXATA da procedure (22 parâmetros)
+    valores_para_banco = (
+        p_place_id, p_nome, p_endereco, p_bairro, p_latitude, p_longitude, 
+        p_price_level, p_preco_minimo, p_preco_maximo, p_rating, p_total_avaliacoes, p_tem_site, 
+        p_faz_entrega, p_para_viagem, p_url_cardapio, p_horarios_funcionamento, 
+        p_horarios_pico, p_opcoes_acessibilidade, p_opcoes_pagamento, 
+        p_mesas_externas, p_menu_infantil, p_permite_cachorros
     )
 
-    for cafeteria in titulos_cafeterias[:10]:
-        print(cafeteria.text)
+    return valores_para_banco, p_nome
 
-except Exception as e:
-    print("Os elementos não carregaram a tempo ou a classe mudou. Erro:", e)
+
+# EXTRAÇÃO DE DADOS
+url = "https://places.googleapis.com/v1/places:searchText"
+api_key = os.getenv("API")
+
+campos = [
+    "places.id", "places.formattedAddress", "places.addressComponents",
+    "places.location", "places.priceLevel", "places.priceRange",
+    "places.rating", "places.userRatingCount", "places.websiteUri",
+    "places.displayName", "places.name", "places.currentOpeningHours",
+    "places.delivery", "places.takeout", "places.accessibilityOptions",
+    "places.paymentOptions", "places.outdoorSeating",
+    "places.menuForChildren", "places.allowsDogs",
+    "nextPageToken"
+]
+
+headers = {
+    "Content-Type": "application/json",
+    "X-Goog-Api-Key": api_key,
+    "X-Goog-FieldMask": ",".join(campos)
+}
+
+
+# Altere o bairro abaixo para o bairro que deseja extrair hoje:
+bairro_alvo = "Aricanduva"
+
+
+MAX_PAGINAS = 3
+
+conn = None
+cur = None
+
+try:
+
+    conn = conectar_banco()
+    cur = conn.cursor()
+
+    # Obtém todos os IDs já presentes no banco para checagem rápida em memória O(1)
+    ids_existentes = obter_ids_existentes(cur)
+    print(f"Total de cafeterias já cadastradas no banco: {len(ids_existentes)}\n")
+    print(f"--- Iniciando busca de cafeterias em: {bairro_alvo} (Máximo de {MAX_PAGINAS} requisições) ---")
+
+    total_inseridos = 0
+    total_pulados = 0
+    pagina_atual = 1
+    requisicoes_feitas = 0
+    page_token = None
+
+    while pagina_atual <= MAX_PAGINAS:
+        requisicoes_feitas += 1
+        print(f"\n[Requisição {requisicoes_feitas}/{MAX_PAGINAS}] Consultando página {pagina_atual} da Google Places API...")
+
+        payload = {
+            "textQuery": f"Cafeterias em {bairro_alvo}, São Paulo",
+            "pageSize": 20
+        }
+
+        
+        if page_token:
+            payload["pageToken"] = page_token
+
+        response = requests.post(url, json=payload, headers=headers)
+        dados = response.json()
+
+        if 'places' in dados:
+            locais = dados['places']
+            print(f"Página {pagina_atual}: {len(locais)} locais retornados pela API.")
+
+            inseridos_pagina = 0
+            pulados_pagina = 0
+
+           
+            for local in locais:
+                place_id = local.get('id')
+                nome_local = local.get('displayName', {}).get('text', 'Sem nome')
+
+                # Verifica se o ID já existe no banco antes de fazer a extração
+                if place_id in ids_existentes:
+                    print(f"[PULADO] '{nome_local}' (ID: {place_id}) já cadastrado.")
+                    pulados_pagina += 1
+                    continue
+
+                # Extração dos dados apenas para novos locais
+                valores_para_banco, p_nome = extrair_dados_local(local)
+
+                # Insere no banco utilizando a mesma conexão aberta
+                inserir_no_banco(cur, valores_para_banco, p_nome)
+
+                # Registra no conjunto em memória para evitar duplicados futuros
+                ids_existentes.add(place_id)
+                inseridos_pagina += 1
+
+            # Confirma as alterações desta página no banco mantendo a conexão aberta
+            conn.commit()
+            print(f"Fim da página {pagina_atual} -> Novos inseridos: {inseridos_pagina} | Pulados: {pulados_pagina}")
+
+            total_inseridos += inseridos_pagina
+            total_pulados += pulados_pagina
+
+            # Verifica se a API indicou que há uma próxima página
+            page_token = dados.get("nextPageToken")
+            if not page_token:
+                print("Não há mais páginas disponíveis para este bairro.")
+                break
+
+            pagina_atual += 1
+            if pagina_atual <= MAX_PAGINAS:
+                print("Aguardando 1.5s antes da próxima requisição...")
+                time.sleep(1.5)
+
+        else:
+            print("Nenhum local encontrado ou erro na API do Google:")
+            print(dados)
+            break
+
+    print("\n========================================")
+    print(f"Processamento do bairro '{bairro_alvo}' concluído!")
+    print(f"Total de requisições feitas à API: {requisicoes_feitas}")
+    print(f"Total de novas inserções no banco: {total_inseridos}")
+    print(f"Total de locais pulados (já existentes): {total_pulados}")
+    print("========================================")
+
+except psycopg2.Error as e:
+    print(f"Erro ao interagir com o banco de dados: {e}")
+    if conn:
+        conn.rollback()
 
 finally:
-    driver.quit()
-
-
-'''
-Estão sendo pegos somentes titulos
-Agora é necessário acessar localidade
-Lotação em horarios X's do dia
-Horario de abertura e fechamento
-Preço médio por pessoa
-Localidade
-
-'''
+    # Garante o fechamento seguro do cursor e da conexão
+    if cur:
+        cur.close()
+    if conn:
+        conn.close()
+        print("Conexão com o banco de dados finalizada com sucesso.")
