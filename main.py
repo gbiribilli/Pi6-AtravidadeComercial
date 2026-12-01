@@ -3,9 +3,10 @@ import json
 import os
 import time
 import psycopg2
+import populartimes
 from dotenv import load_dotenv
 from conexao import conectar_banco, obter_ids_existentes, inserir_no_banco
-
+import sys
 load_dotenv()
 
 
@@ -121,104 +122,132 @@ headers = {
 }
 
 
-# Altere o bairro abaixo para o bairro que deseja extrair hoje:
-bairro_alvo = "Aricanduva"
 
+#Ultima adição: "Jardim das Rosas" -
+locais_alvo = [
+    "Vila Medeiros",
+    "Vila Prudente",
+    "Vila Zelina",
+    "Ferreira",
+    "Vila Sônia",
+    "Vila olímpia"
+]
 
+# Se você passar algum local pelo terminal (ex: python main.py "Liberdade"),
+# ele usará o argumento informado. Caso contrário, roda toda a lista acima!
+if len(sys.argv) > 1:
+    locais_alvo = sys.argv[1:]
+
+# Limite máximo de páginas por bairro (até 3 páginas = até 60 locais por bairro)
 MAX_PAGINAS = 3
 
 conn = None
 cur = None
 
 try:
-
+    # Abre uma única conexão com o banco de dados para todo o processo
     conn = conectar_banco()
     cur = conn.cursor()
 
     # Obtém todos os IDs já presentes no banco para checagem rápida em memória O(1)
     ids_existentes = obter_ids_existentes(cur)
-    print(f"Total de cafeterias já cadastradas no banco: {len(ids_existentes)}\n")
-    print(f"--- Iniciando busca de cafeterias em: {bairro_alvo} (Máximo de {MAX_PAGINAS} requisições) ---")
+    print(f"Total de cafeterias já cadastradas no banco: {len(ids_existentes)}")
+    print(f"Total de locais/bairros a serem consultados: {len(locais_alvo)}\n")
 
-    total_inseridos = 0
-    total_pulados = 0
-    pagina_atual = 1
-    requisicoes_feitas = 0
-    page_token = None
+    total_geral_inseridos = 0
+    total_geral_pulados = 0
+    total_geral_requisicoes = 0
 
-    while pagina_atual <= MAX_PAGINAS:
-        requisicoes_feitas += 1
-        print(f"\n[Requisição {requisicoes_feitas}/{MAX_PAGINAS}] Consultando página {pagina_atual} da Google Places API...")
+    for index_local, bairro_alvo in enumerate(locais_alvo, start=1):
+        print(f"\n{'='*55}")
+        print(f"[{index_local}/{len(locais_alvo)}] Iniciando busca em: {bairro_alvo}")
+        print(f"{'='*55}")
 
-        payload = {
-            "textQuery": f"Cafeterias em {bairro_alvo}, São Paulo",
-            "pageSize": 20
-        }
+        total_inseridos_bairro = 0
+        total_pulados_bairro = 0
+        pagina_atual = 1
+        page_token = None
 
-        
-        if page_token:
-            payload["pageToken"] = page_token
+        while pagina_atual <= MAX_PAGINAS:
+            total_geral_requisicoes += 1
+            print(f"\n-> [{bairro_alvo}] Consultando página {pagina_atual} da Google Places API...")
 
-        response = requests.post(url, json=payload, headers=headers)
-        dados = response.json()
+            payload = {
+                "textQuery": f"Cafeterias em {bairro_alvo}, São Paulo",
+                "pageSize": 20
+            }
 
-        if 'places' in dados:
-            locais = dados['places']
-            print(f"Página {pagina_atual}: {len(locais)} locais retornados pela API.")
+            if page_token:
+                payload["pageToken"] = page_token
 
-            inseridos_pagina = 0
-            pulados_pagina = 0
+            response = requests.post(url, json=payload, headers=headers)
+            dados = response.json()
 
-           
-            for local in locais:
-                place_id = local.get('id')
-                nome_local = local.get('displayName', {}).get('text', 'Sem nome')
+            if 'places' in dados:
+                locais = dados['places']
+                print(f"Página {pagina_atual}: {len(locais)} locais retornados pela API.")
 
-                # Verifica se o ID já existe no banco antes de fazer a extração
-                if place_id in ids_existentes:
-                    print(f"[PULADO] '{nome_local}' (ID: {place_id}) já cadastrado.")
-                    pulados_pagina += 1
-                    continue
+                inseridos_pagina = 0
+                pulados_pagina = 0
 
-                # Extração dos dados apenas para novos locais
-                valores_para_banco, p_nome = extrair_dados_local(local)
+                for local in locais:
+                    place_id = local.get('id')
+                    nome_local = local.get('displayName', {}).get('text', 'Sem nome')
 
-                # Insere no banco utilizando a mesma conexão aberta
-                inserir_no_banco(cur, valores_para_banco, p_nome)
+                    # Verifica se o ID já existe no banco antes de fazer a extração
+                    if place_id in ids_existentes:
+                        print(f"[PULADO] '{nome_local}' (ID: {place_id}) já cadastrado.")
+                        pulados_pagina += 1
+                        continue
 
-                # Registra no conjunto em memória para evitar duplicados futuros
-                ids_existentes.add(place_id)
-                inseridos_pagina += 1
+                    # Extração dos dados apenas para novos locais
+                    valores_para_banco, p_nome = extrair_dados_local(local)
 
-            # Confirma as alterações desta página no banco mantendo a conexão aberta
-            conn.commit()
-            print(f"Fim da página {pagina_atual} -> Novos inseridos: {inseridos_pagina} | Pulados: {pulados_pagina}")
+                    # Insere no banco utilizando a mesma conexão aberta
+                    inserir_no_banco(cur, valores_para_banco, p_nome)
 
-            total_inseridos += inseridos_pagina
-            total_pulados += pulados_pagina
+                    # Registra no conjunto em memória para evitar duplicados futuros
+                    ids_existentes.add(place_id)
+                    inseridos_pagina += 1
 
-            # Verifica se a API indicou que há uma próxima página
-            page_token = dados.get("nextPageToken")
-            if not page_token:
-                print("Não há mais páginas disponíveis para este bairro.")
+                # Confirma as alterações desta página no banco mantendo a conexão aberta
+                conn.commit()
+                print(f"Fim da página {pagina_atual} -> Novos inseridos: {inseridos_pagina} | Pulados: {pulados_pagina}")
+
+                total_inseridos_bairro += inseridos_pagina
+                total_pulados_bairro += pulados_pagina
+
+                # Verifica se a API indicou que há uma próxima página
+                page_token = dados.get("nextPageToken")
+                if not page_token:
+                    print("Não há mais páginas disponíveis para este bairro.")
+                    break
+
+                pagina_atual += 1
+                if pagina_atual <= MAX_PAGINAS:
+                    print("Aguardando 1.5s antes da próxima página...")
+                    time.sleep(1.5)
+
+            else:
+                print(f"Nenhum local encontrado ou erro na API do Google para '{bairro_alvo}':")
+                print(dados)
                 break
 
-            pagina_atual += 1
-            if pagina_atual <= MAX_PAGINAS:
-                print("Aguardando 1.5s antes da próxima requisição...")
-                time.sleep(1.5)
+        print(f"\nResumo de '{bairro_alvo}': {total_inseridos_bairro} inseridos | {total_pulados_bairro} pulados.")
+        total_geral_inseridos += total_inseridos_bairro
+        total_geral_pulados += total_pulados_bairro
 
-        else:
-            print("Nenhum local encontrado ou erro na API do Google:")
-            print(dados)
-            break
+        # Intervalo seguro entre bairros
+        if index_local < len(locais_alvo):
+            time.sleep(1.0)
 
-    print("\n========================================")
-    print(f"Processamento do bairro '{bairro_alvo}' concluído!")
-    print(f"Total de requisições feitas à API: {requisicoes_feitas}")
-    print(f"Total de novas inserções no banco: {total_inseridos}")
-    print(f"Total de locais pulados (já existentes): {total_pulados}")
-    print("========================================")
+    print("\n" + "="*55)
+    print("Processamento de todos os bairros concluído com sucesso!")
+    print(f"Total de locais/bairros consultados: {len(locais_alvo)}")
+    print(f"Total de requisições feitas à API: {total_geral_requisicoes}")
+    print(f"Total geral de novas cafeterias inseridas: {total_geral_inseridos}")
+    print(f"Total geral de cafeterias puladas (já existentes): {total_geral_pulados}")
+    print("="*55)
 
 except psycopg2.Error as e:
     print(f"Erro ao interagir com o banco de dados: {e}")

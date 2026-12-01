@@ -12,7 +12,7 @@ load_dotenv()
 # Exemplo: 50 = atualiza até 50 cafeterias por dia. 
 # Quando o script roda de novo, ele continua automaticamente de onde parou!
 # ==============================================================================
-LIMITE_REQUISICOES = 10 
+LIMITE_REQUISICOES = 20 
 
 api_key = os.getenv("API")
 headers = {
