@@ -155,7 +155,7 @@ with col_mapa:
     st.pydeck_chart(pdk.Deck(
         layers=camadas,
         initial_view_state=pdk.ViewState(latitude=linha.latitude, longitude=linha.longitude, zoom=12),
-        tooltip={"html": "<b>{rotulo}{nome}</b><br/>{tipo}", "style": {"fontSize": "12px"}},
+        tooltip={"html": "<b>{rotulo}</b>", "style": {"fontSize": "12px"}},
         map_style=None,
     ), height=380)
     st.caption("Círculos azuis = regiões do ranking (mais escuro = maior score). "

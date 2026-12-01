@@ -133,8 +133,6 @@ locais_alvo = [
     "Vila olímpia"
 ]
 
-# Se você passar algum local pelo terminal (ex: python main.py "Liberdade"),
-# ele usará o argumento informado. Caso contrário, roda toda a lista acima!
 if len(sys.argv) > 1:
     locais_alvo = sys.argv[1:]
 
