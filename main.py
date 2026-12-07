@@ -63,7 +63,7 @@ def extrair_dados_local(local):
     p_permite_cachorros = local.get('allowsDogs', False)
 
     # Variáveis que não vieram da API do Google, mas a procedure pede:
-    p_url_cardapio = None 
+    
     p_horarios_pico = None  # pode ser preenchido com a biblioteca populartimes futuramente
     
     # Convertendo a lista de horários para String JSON
@@ -92,7 +92,7 @@ def extrair_dados_local(local):
     valores_para_banco = (
         p_place_id, p_nome, p_endereco, p_bairro, p_latitude, p_longitude, 
         p_price_level, p_preco_minimo, p_preco_maximo, p_rating, p_total_avaliacoes, p_tem_site, 
-        p_faz_entrega, p_para_viagem, p_url_cardapio, p_horarios_funcionamento, 
+        p_faz_entrega, p_para_viagem,p_horarios_funcionamento, 
         p_horarios_pico, p_opcoes_acessibilidade, p_opcoes_pagamento, 
         p_mesas_externas, p_menu_infantil, p_permite_cachorros
     )
