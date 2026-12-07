@@ -71,25 +71,6 @@ Pi6-AtravidadeComercial/
 ├── Chrome_perfil/           # Perfil do Chrome usado na coleta de lotação (NÃO versionar)
 └── .gitignore
 ```
-
-### O que não vai para o GitHub
-
-Coloque no `.gitignore`:
-
-```gitignore
-.env
-Chrome_perfil/
-__pycache__/
-.pytest_cache/
-*.zip
-```
-
-- **`.env`** guarda a chave da API do Google e a senha do banco.
-- **`Chrome_perfil/`** pode conter cookies e a sessão logada da conta Google usada na coleta. O recomendador não usa essa pasta.
-- **`data/cafeterias.csv`** vem do Google Maps, cujos termos limitam a redistribuição. Por isso, prefira um repositório **privado**. O app publicado continua acessível pela URL.
-
----
-
 ## Parte 1: coleta dos dados
 
 ### Requisitos
@@ -103,15 +84,6 @@ pip install requests psycopg2-binary python-dotenv
 ```
 
 > O `main.py` importa `populartimes`, mas ainda não usa essa biblioteca: o campo `horarios_pico` fica vazio por enquanto. Instale-a ou remova a linha `import populartimes`.
-
-### Arquivo `.env`
-
-Na raiz do projeto:
-
-```env
-API=sua_chave_da_google_places_api
-senha=sua_senha_do_postgres
-```
 
 ### Banco de dados
 
@@ -161,17 +133,6 @@ Para cada bairro, o script:
 4. espera 1,5 s entre páginas e 1 s entre bairros.
 
 No final, mostra quantos lugares foram inseridos e pulados e quantas requisições foram feitas.
-
-### Exportando para o recomendador
-
-No pgAdmin, clique com o botão direito na tabela `cafeterias` e escolha **Import/Export Data… → Export**:
-
-- **Formato:** csv
-- **Header:** ativado
-- **Delimitador:** `;`
-
-Salve o arquivo como `data/cafeterias.csv`.
-
 ---
 
 ## Parte 2: sistema de recomendação
@@ -188,6 +149,11 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
+Você pode acessar nosso site via: `https://atratividadecomercialparacafeterias.streamlit.app/`.
+Caso o site esteja fechado rode:
+```bash
+streamlit run app.py
+```
 Na primeira execução, o Streamlit pede um e-mail no terminal: é só apertar **Enter**. O app abre em `http://localhost:8501`.
 
 **Barra lateral (filtros):**
